@@ -40,3 +40,6 @@ devNotes/
 .DS_Store
 **/.DS_Store
 *.tsbuildinfo
+
+# The iOS app has its own repo now (private, CarlSaricNilsson).
+skraddare-app/
