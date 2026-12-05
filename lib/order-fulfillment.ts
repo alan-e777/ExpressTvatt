@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 import { db } from "@/lib/firebase-admin";
 import { sendStatusEmail, orderNumber } from "@/lib/order-status-email";
+import { buildOrderReceipt } from "@/lib/order-receipt";
 import { sendStatusSms } from "@/lib/order-status-sms";
 
 /**
@@ -163,8 +164,14 @@ export async function settlePaidOrder(
     // undefined, and `??` would keep the empty string instead of falling back
     // to the address Stripe has — which is the only one left at that point.
     const to = (order.customerEmail as string) || intent.receipt_email || null;
+    // The itemised receipt, read off the order exactly as the payment route wrote
+    // it, with the charged amount taken from the intent itself. Null for an
+    // orphaned order — there is no document, so there are no items to itemise,
+    // and the email then renders as it did before receipts existed. The SMS is
+    // deliberately not given one: it stays a single segment.
+    const receipt = buildOrderReceipt(outcome.data, intent.amount);
     const [email, sms] = await Promise.all([
-      sendStatusEmail({ to, name, orderNo, status: "order_received" })
+      sendStatusEmail({ to, name, orderNo, status: "order_received", receipt })
         .catch((err) => ({ ok: false, error: String(err?.message ?? err) })),
       sendStatusSms({ to: (order.customerPhone as string) || null, name, orderNo, status: "order_received" })
         .catch((err) => ({ ok: false, error: String(err?.message ?? err) })),

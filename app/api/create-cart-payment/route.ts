@@ -4,6 +4,7 @@ import { stripe } from '@/lib/stripe';
 import { db, auth } from '@/lib/firebase-admin';
 import { isAdminUid } from '@/lib/admin-auth';
 import { orderNumber, sendStatusEmail } from '@/lib/order-status-email';
+import { buildOrderReceipt } from '@/lib/order-receipt';
 import { sendStatusSms } from '@/lib/order-status-sms';
 import { formatPersonnummer, isValidPersonnummer, normalizeRutEligible, rutRefundKr, RUT_DISCOUNT_PERCENT } from '@/lib/rut';
 import { DISCOUNT_DEFAULTS, clampPct, discountedUnitPrice, mattvattLinePct, type DiscountSettings } from '@/lib/discount';
@@ -496,7 +497,10 @@ export async function POST(request: NextRequest) {
 
   // ── Pre-create order in Firestore ───────────────────────────────────────────
 
-  await db.collection('orders').doc(orderId).set({
+  // Named rather than written inline: the test-order confirmation below builds
+  // its receipt from this exact payload, and reading it back would be a second
+  // round trip for data already in hand.
+  const orderDoc = {
     id:              orderId,
     // Kept equal to the order id for a test order too, so everything that keys
     // off it (order numbers, the reconcile sweep's tombstones) still works.
@@ -555,7 +559,9 @@ export async function POST(request: NextRequest) {
       settledBy:               'test',
       confirmationEmailSentAt: new Date(),
     } : {}),
-  });
+  };
+
+  await db.collection('orders').doc(orderId).set(orderDoc);
 
   if (isTestOrder) {
     // The exact pair a real order sends from settlePaidOrder — email *and* SMS.
@@ -569,6 +575,10 @@ export async function POST(request: NextRequest) {
         name:    name ?? '',
         orderNo: testOrderNo,
         status:  'order_received',
+        // Built from the order that was just written, the same way settlePaidOrder
+        // builds a real one — a test that skipped the receipt would not be
+        // testing the thing this exists to check.
+        receipt: buildOrderReceipt(orderDoc, totalOre),
       }).catch(err => ({ ok: false, error: String(err) })),
       sendStatusSms({
         to:      phone?.trim() || null,

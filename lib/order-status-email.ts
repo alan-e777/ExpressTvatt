@@ -1,5 +1,7 @@
 import { Resend } from "resend";
 
+import type { OrderReceipt } from "@/lib/order-receipt";
+
 /**
  * Customer-facing email sent when an order's status changes.
  *
@@ -62,12 +64,127 @@ function esc(s: string): string {
   );
 }
 
+/** Whole kronor, written the way the rest of the site writes them. */
+function money(kr: number): string {
+  return `${kr} kr`;
+}
+
+/** One label/amount row of the totals block. */
+function totalsRow(
+  label: string,
+  value: string,
+  opts: { color?: string; strong?: boolean; big?: boolean } = {},
+): string {
+  const color = opts.color ?? COLORS.ink;
+  const size = opts.big ? "17px" : "14px";
+  const weight = opts.strong ? "700" : "400";
+  return `
+                  <tr>
+                    <td style="padding:5px 10px 5px 0;font-size:${size};line-height:1.5;color:${color};font-weight:${weight};">${label}</td>
+                    <td align="right" style="padding:5px 0;font-size:${size};line-height:1.5;color:${color};font-weight:${weight};white-space:nowrap;">${value}</td>
+                  </tr>`;
+}
+
+/** A hairline across both columns. */
+const RECEIPT_DIVIDER = `
+                  <tr>
+                    <td colspan="2" style="padding:0;"><div style="border-top:1px solid #ECE6DA;height:1px;line-height:1px;font-size:0;margin:10px 0;">&nbsp;</div></td>
+                  </tr>`;
+
+/**
+ * The itemised receipt, shown on the order-confirmation email only.
+ *
+ * Returns "" when there is nothing to show, so the markup below is unchanged for
+ * every later status email — those carry no receipt and must keep looking
+ * exactly as they did.
+ *
+ * The rows mirror the checkout summary (app/kassa/page.tsx → `Summary`): lines at
+ * list price, then Delsumma / Rabatt / RUT-avdrag / Leverans / Totalt, with the
+ * same rows hidden in the same cases. `breakdown: false` means the stored figures
+ * do not reconcile with what was charged, and only the lines and the total are
+ * printed — see lib/order-receipt.ts.
+ */
+function renderReceipt(receipt: OrderReceipt | null | undefined): string {
+  if (!receipt) return "";
+
+  const lineRows = receipt.lines
+    .map(
+      line => `
+                  <tr>
+                    <td style="padding:7px 10px 7px 0;font-size:14px;line-height:1.5;color:${COLORS.ink};">
+                      ${line.qty}× ${esc(line.name)}${
+                        line.note
+                          ? `<br/><span style="font-size:12px;line-height:1.5;color:${COLORS.textTeal};">${esc(line.note)}</span>`
+                          : ""
+                      }
+                    </td>
+                    <td align="right" valign="top" style="padding:7px 0;font-size:14px;line-height:1.5;color:${COLORS.ink};white-space:nowrap;">${money(line.lineKr)}</td>
+                  </tr>`,
+    )
+    .join("");
+
+  const totals: string[] = [];
+  if (receipt.breakdown) {
+    // Delsumma only earns its place next to a discount, which is how the
+    // checkout shows it too — without one it just repeats the total.
+    if (receipt.discountKr > 0) {
+      totals.push(totalsRow("Delsumma", money(receipt.subtotalKr)));
+      totals.push(
+        totalsRow(
+          receipt.firstTime
+            ? `Rabatt <span style="font-size:11px;font-weight:600;">(förstagångsrabatt)</span>`
+            : "Rabatt",
+          `−${money(receipt.discountKr)}`,
+          { color: COLORS.textTeal, strong: true },
+        ),
+      );
+    }
+    if (receipt.rutKr > 0) {
+      totals.push(
+        totalsRow(`RUT-avdrag −${receipt.rutPercent}%`, `−${money(receipt.rutKr)}`, {
+          color: COLORS.textTeal,
+          strong: true,
+        }),
+      );
+    }
+    totals.push(
+      totalsRow("Leverans", receipt.deliveryFeeKr > 0 ? money(receipt.deliveryFeeKr) : "Gratis"),
+    );
+  }
+  totals.push(totalsRow("Totalt", money(receipt.totalKr), { color: COLORS.deepTeal, strong: true, big: true }));
+
+  const address = receipt.address
+    ? `
+            <tr>
+              <td style="padding:4px 36px 0 36px;">
+                <p style="margin:0;font-size:11px;font-weight:700;letter-spacing:0.14em;color:${COLORS.muted};text-transform:uppercase;">Leveransadress</p>
+                <p style="margin:5px 0 0 0;font-size:14px;line-height:1.6;color:${COLORS.ink};">${esc(receipt.address)}</p>
+              </td>
+            </tr>`
+    : "";
+
+  return `
+            <!-- Receipt -->
+            <tr>
+              <td style="padding:20px 36px 0 36px;">
+                <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:0.14em;color:${COLORS.muted};text-transform:uppercase;">Din beställning</p>
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">${lineRows}${RECEIPT_DIVIDER}${totals.join("")}
+                </table>
+              </td>
+            </tr>${address}`;
+}
+
 export function buildStatusEmailHtml(opts: {
   name: string;
   orderNo: string;
   status: string;
+  /**
+   * Itemised receipt. Passed for the order confirmation only; every later status
+   * email leaves it out and renders exactly as it always has.
+   */
+  receipt?: OrderReceipt | null;
 }): string {
-  const { name, orderNo, status } = opts;
+  const { name, orderNo, status, receipt } = opts;
   const copy = STATUS_COPY[status] ?? { label: status, line: "Din order har uppdaterats." };
   const greetingName = name?.trim() ? esc(name.trim().split(" ")[0]) : "där";
 
@@ -115,7 +232,7 @@ export function buildStatusEmailHtml(opts: {
               <td style="padding:14px 36px 4px 36px;">
                 <p style="margin:0;font-size:15px;line-height:1.7;color:${COLORS.textTeal};">${esc(copy.line)}</p>
               </td>
-            </tr>
+            </tr>${renderReceipt(receipt)}
 
             <!-- Footer -->
             <tr>
@@ -153,6 +270,8 @@ export async function sendStatusEmail(opts: {
   name: string;
   orderNo: string;
   status: string;
+  /** Itemised receipt — the order confirmation passes one, status changes do not. */
+  receipt?: OrderReceipt | null;
 }): Promise<SendStatusEmailResult> {
   const apiKey = process.env.RESEND_API_KEY;
   // Trimmed: hosting UIs take the value as typed, and a stray trailing space
@@ -178,7 +297,9 @@ export async function sendStatusEmail(opts: {
       to: opts.to,
       ...(replyTo ? { replyTo } : {}),
       subject: `Din order ${opts.orderNo} – ${statusLabel(opts.status)}`,
-      html: buildStatusEmailHtml({ name: opts.name, orderNo: opts.orderNo, status: opts.status }),
+      html: buildStatusEmailHtml({
+        name: opts.name, orderNo: opts.orderNo, status: opts.status, receipt: opts.receipt,
+      }),
     });
     if (error) {
       console.error("[order-status-email] Resend error:", error);
