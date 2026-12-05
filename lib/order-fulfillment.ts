@@ -2,6 +2,7 @@ import type Stripe from "stripe";
 import { db } from "@/lib/firebase-admin";
 import { sendStatusEmail, orderNumber } from "@/lib/order-status-email";
 import { buildOrderReceipt } from "@/lib/order-receipt";
+import { getSellerDetails } from "@/lib/order-receipt-server";
 import { sendStatusSms } from "@/lib/order-status-sms";
 
 /**
@@ -169,7 +170,7 @@ export async function settlePaidOrder(
     // orphaned order — there is no document, so there are no items to itemise,
     // and the email then renders as it did before receipts existed. The SMS is
     // deliberately not given one: it stays a single segment.
-    const receipt = buildOrderReceipt(outcome.data, intent.amount);
+    const receipt = buildOrderReceipt(outcome.data, intent.amount, await getSellerDetails());
     const [email, sms] = await Promise.all([
       sendStatusEmail({ to, name, orderNo, status: "order_received", receipt })
         .catch((err) => ({ ok: false, error: String(err?.message ?? err) })),

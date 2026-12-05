@@ -5,6 +5,7 @@ import { db, auth } from '@/lib/firebase-admin';
 import { isAdminUid } from '@/lib/admin-auth';
 import { orderNumber, sendStatusEmail } from '@/lib/order-status-email';
 import { buildOrderReceipt } from '@/lib/order-receipt';
+import { getSellerDetails } from '@/lib/order-receipt-server';
 import { sendStatusSms } from '@/lib/order-status-sms';
 import { formatPersonnummer, isValidPersonnummer, normalizeRutEligible, rutRefundKr, RUT_DISCOUNT_PERCENT } from '@/lib/rut';
 import { DISCOUNT_DEFAULTS, clampPct, discountedUnitPrice, mattvattLinePct, type DiscountSettings } from '@/lib/discount';
@@ -578,7 +579,7 @@ export async function POST(request: NextRequest) {
         // Built from the order that was just written, the same way settlePaidOrder
         // builds a real one — a test that skipped the receipt would not be
         // testing the thing this exists to check.
-        receipt: buildOrderReceipt(orderDoc, totalOre),
+        receipt: buildOrderReceipt(orderDoc, totalOre, await getSellerDetails()),
       }).catch(err => ({ ok: false, error: String(err) })),
       sendStatusSms({
         to:      phone?.trim() || null,

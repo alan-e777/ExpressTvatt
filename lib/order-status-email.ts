@@ -69,6 +69,15 @@ function money(kr: number): string {
   return `${kr} kr`;
 }
 
+/**
+ * The moms figure, to the öre and with a Swedish decimal comma. It is the one
+ * amount here that is not a whole krona: rounding 76,80 to 77 gives a receipt
+ * that fails the first person who checks it against the total.
+ */
+function momsMoney(kr: number): string {
+  return `${kr.toFixed(2).replace(".", ",")} kr`;
+}
+
 /** One label/amount row of the totals block. */
 function totalsRow(
   label: string,
@@ -104,6 +113,22 @@ const RECEIPT_DIVIDER = `
  * do not reconcile with what was charged, and only the lines and the total are
  * printed — see lib/order-receipt.ts.
  */
+/**
+ * Seller identity, under the existing footer text. Printed only with a receipt,
+ * so every status email's footer is untouched. Moms plus who sold it is what
+ * makes this a kvitto rather than an order summary.
+ */
+function renderSeller(receipt: OrderReceipt | null | undefined): string {
+  const seller = receipt?.seller;
+  if (!seller?.name) return "";
+  const orgLine = seller.orgNumber ? ` · Org.nr ${esc(seller.orgNumber)}` : "";
+  const address = seller.address ? `<br/>${esc(seller.address)}` : "";
+  return `
+                  <p style="margin:12px 0 0 0;font-size:12px;line-height:1.6;color:${COLORS.muted};">
+                    ${esc(seller.name)}${orgLine}${address}
+                  </p>`;
+}
+
 function renderReceipt(receipt: OrderReceipt | null | undefined): string {
   if (!receipt) return "";
 
@@ -152,6 +177,12 @@ function renderReceipt(receipt: OrderReceipt | null | undefined): string {
     );
   }
   totals.push(totalsRow("Totalt", money(receipt.totalKr), { color: COLORS.deepTeal, strong: true, big: true }));
+  // Backed out of the total, never added to it — catalogue prices already
+  // include moms. On a RUT order the base is the full price before the
+  // deduction, so this is larger than 20% of what the customer paid.
+  totals.push(
+    totalsRow(`varav moms (${receipt.momsPercent}%)`, momsMoney(receipt.momsKr), { color: COLORS.muted }),
+  );
 
   const address = receipt.address
     ? `
@@ -167,7 +198,7 @@ function renderReceipt(receipt: OrderReceipt | null | undefined): string {
             <!-- Receipt -->
             <tr>
               <td style="padding:20px 36px 0 36px;">
-                <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:0.14em;color:${COLORS.muted};text-transform:uppercase;">Din beställning</p>
+                <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:0.14em;color:${COLORS.muted};text-transform:uppercase;">Kvitto</p>
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">${lineRows}${RECEIPT_DIVIDER}${totals.join("")}
                 </table>
               </td>
@@ -241,7 +272,7 @@ export function buildStatusEmailHtml(opts: {
                   <p style="margin:0;font-size:13px;line-height:1.6;color:${COLORS.muted};">
                     Tack för att du valde <strong style="color:${COLORS.deepTeal};">Express Tvätt</strong>.<br/>
                     Kemtvätt. Upphämtning. Hemleverans.
-                  </p>
+                  </p>${renderSeller(receipt)}
                 </div>
               </td>
             </tr>

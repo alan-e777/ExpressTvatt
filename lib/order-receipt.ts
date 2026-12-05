@@ -1,6 +1,25 @@
 import { RUT_DISCOUNT_PERCENT } from "@/lib/rut";
 
 /**
+ * Swedish standard rate, and catalogue prices already include it — consumer
+ * prices have to be shown inclusive of moms under prisinformationslagen, and
+ * that is what the site has always charged. So moms is *backed out* of the
+ * total, never added to it: nothing here changes what anybody pays.
+ *
+ * There is no per-item VAT field in the catalogue, so one rate covers
+ * everything. Adding a reduced-rate service later means adding that field
+ * first — do not quietly let this constant stand in for it.
+ */
+export const MOMS_PERCENT = 25;
+
+/** Who sold it. Read from settings/gdpr — see lib/order-receipt-server.ts. */
+export type ReceiptSeller = {
+  name: string;
+  orgNumber: string;
+  address: string;
+};
+
+/**
  * Turns a stored order document into the receipt the confirmation email shows.
  *
  * Nothing here re-prices anything. Every figure is read off the order exactly as
@@ -37,6 +56,17 @@ export type OrderReceipt = {
   /** What was actually charged. */
   totalKr: number;
   /**
+   * The moms already contained in the invoice amount, as a decimal figure.
+   *
+   * The base is the **full price before RUT** — the discounted items plus the
+   * delivery fee — and not the reduced sum the customer paid. That is the
+   * Swedish fakturamodellen: the RUT half is invoiced to Skatteverket, so the
+   * moms is owed on the whole service. Computing it on the charged amount would
+   * understate it on every RUT order and would not match the books.
+   */
+  momsKr: number;
+  momsPercent: number;
+  /**
    * False when the stored figures do not add up to the charged total — an order
    * written before the discount/delivery fields existed, or one whose amount was
    * changed by hand. The email then prints the lines and the total only, and
@@ -46,6 +76,8 @@ export type OrderReceipt = {
   breakdown: boolean;
   /** Delivery address, postal code appended when it is not already in it. */
   address: string;
+  /** Seller identity for the receipt footer; null when it could not be read. */
+  seller: ReceiptSeller | null;
 };
 
 /** Öre → whole kr. Every price in the system is whole kronor. */
@@ -79,6 +111,7 @@ type StoredLine = {
 export function buildOrderReceipt(
   order: Record<string, unknown> | null | undefined,
   chargedOre?: number | null,
+  seller?: ReceiptSeller | null,
 ): OrderReceipt | null {
   if (!order) return null;
 
@@ -129,6 +162,12 @@ export function buildOrderReceipt(
     return `${street}, ${postal}`;
   })();
 
+  // The invoice amount: what was charged, plus the half Skatteverket pays. For
+  // an order with no RUT that is simply the total. `rutKr` is a stored figure
+  // rather than a derived one, so this stands up even when the discount and fee
+  // rows below do not reconcile.
+  const momsBaseKr = totalKr + rutKr;
+
   return {
     lines,
     subtotalKr,
@@ -138,7 +177,10 @@ export function buildOrderReceipt(
     rutPercent,
     deliveryFeeKr,
     totalKr,
+    momsKr: (momsBaseKr * MOMS_PERCENT) / (100 + MOMS_PERCENT),
+    momsPercent: MOMS_PERCENT,
     breakdown: subtotalKr - discountKr - rutKr + deliveryFeeKr === totalKr,
     address,
+    seller: seller ?? null,
   };
 }
