@@ -38,7 +38,25 @@ const STATUS_COPY: Record<string, { label: string; line: string }> = {
   cancelled:        { label: "Avbruten",                line: "Din order har avbrutits. Kontakta oss gärna om du har frågor." },
   payment_failed:   { label: "Betalning misslyckades",  line: "Betalningen för din order gick tyvärr inte igenom." },
   refunded:         { label: "Återbetald",              line: "Din order har återbetalats. Beloppet är på väg tillbaka." },
+  // Not a status an order can be in, and deliberately not in the admin's
+  // dropdown or in notify-status's VALID_STATUSES — see RECEIPT_ONLY_STATUS.
+  receipt:          { label: "Kvitto",                  line: "Hör av dig om något inte stämmer, så reder vi ut det." },
 };
+
+/**
+ * Framing for a receipt sent on its own, after the fact — a customer who asks
+ * for their kvitto weeks after the order.
+ *
+ * It exists because the ordinary template announces a *status*, and the badge
+ * is the first thing read: "Beställning mottagen" landing in the inbox of
+ * someone whose laundry came back a fortnight ago is simply wrong, and reads
+ * like a second order. This makes no claim about where the order is at all.
+ *
+ * Nothing reaches it by accident: the admin's status dropdown keeps its own
+ * list, and /api/admin/orders/notify-status validates against its own
+ * VALID_STATUSES. It is only ever passed deliberately.
+ */
+export const RECEIPT_ONLY_STATUS = "receipt";
 
 export function statusLabel(status: string): string {
   return STATUS_COPY[status]?.label ?? status;
@@ -217,12 +235,13 @@ export function buildStatusEmailHtml(opts: {
 }): string {
   const { name, orderNo, status, receipt } = opts;
   const copy = STATUS_COPY[status] ?? { label: status, line: "Din order har uppdaterats." };
+  const receiptOnly = status === RECEIPT_ONLY_STATUS;
   const greetingName = name?.trim() ? esc(name.trim().split(" ")[0]) : "där";
 
   return `<!DOCTYPE html>
 <html lang="sv">
   <body style="margin:0;padding:0;background:${COLORS.cream};">
-    <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Din order ${esc(orderNo)} har en ny status: ${esc(copy.label)}.</div>
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${receiptOnly ? `Kvitto för din order ${esc(orderNo)}.` : `Din order ${esc(orderNo)} har en ny status: ${esc(copy.label)}.`}</div>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${COLORS.cream};padding:32px 16px;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
       <tr>
         <td align="center">
@@ -239,7 +258,7 @@ export function buildStatusEmailHtml(opts: {
             <tr>
               <td style="padding:18px 36px 0 36px;">
                 <p style="margin:0;font-size:22px;font-weight:700;color:${COLORS.ink};">Hej ${greetingName}!</p>
-                <p style="margin:8px 0 0 0;font-size:15px;line-height:1.6;color:${COLORS.muted};">Din order har fått en uppdaterad status.</p>
+                <p style="margin:8px 0 0 0;font-size:15px;line-height:1.6;color:${COLORS.muted};">${receiptOnly ? "Här är kvittot för din beställning." : "Din order har fått en uppdaterad status."}</p>
               </td>
             </tr>
 
@@ -327,7 +346,9 @@ export async function sendStatusEmail(opts: {
       from,
       to: opts.to,
       ...(replyTo ? { replyTo } : {}),
-      subject: `Din order ${opts.orderNo} – ${statusLabel(opts.status)}`,
+      subject: opts.status === RECEIPT_ONLY_STATUS
+        ? `Kvitto – order ${opts.orderNo}`
+        : `Din order ${opts.orderNo} – ${statusLabel(opts.status)}`,
       html: buildStatusEmailHtml({
         name: opts.name, orderNo: opts.orderNo, status: opts.status, receipt: opts.receipt,
       }),
