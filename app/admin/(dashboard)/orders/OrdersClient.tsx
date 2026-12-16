@@ -1247,6 +1247,10 @@ const TAG_STYLE: Record<string, { bg: string; color: string }> = {
   // there is nothing to refund. Loud on purpose so it is never mistaken for
   // a real booking in the list.
   TEST: { bg: "#7C2D12", color: "#fff" },
+  // The customer typed the address by hand because the Google lookup was down,
+  // so nobody has checked it is a real address inside the delivery area.
+  // Check it before the driver goes out. Set by create-cart-payment.
+  "KOLLA ADRESS": { bg: "#FDE68A", color: "#78350F" },
 };
 function TagPill({ tag }: { tag: string }) {
   const s = TAG_STYLE[tag] ?? { bg: "#e5e7eb", color: "#374151" };

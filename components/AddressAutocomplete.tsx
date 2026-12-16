@@ -17,13 +17,36 @@ type Props = {
   onChange: (text: string) => void;
   onSelect: (address: string, postalCode: string) => void;
   onConfirmChange?: (confirmed: boolean) => void;
+  /**
+   * Let the customer type the address by hand when Google's lookup is down.
+   *
+   * Only the checkout opts in. On 2026-12-15 an expired Google billing trial
+   * turned every lookup into an error, and because the checkout only accepts
+   * an address picked from the list, nobody could order for days — the
+   * customer just saw "Välj en adress från förslagslistan", indistinguishable
+   * from a typo. With this on, an *error* from the lookup (never a plain "no
+   * matches") switches the field to street + postcode, and the order is
+   * flagged so the office checks the address before driving out: a typed
+   * address has not been tested against the service area.
+   */
+  allowManual?: boolean;
+  /** Told when the field switches to hand-typed mode. */
+  onManualChange?: (manual: boolean) => void;
 };
+
+/** Five digits, written the Swedish way ("123 45"), or null. */
+function formatPostcode(raw: string): string | null {
+  const digits = raw.replace(/\D/g, "");
+  return digits.length === 5 ? `${digits.slice(0, 3)} ${digits.slice(3)}` : null;
+}
 
 export default function AddressAutocomplete({
   value,
   onChange,
   onSelect,
   onConfirmChange,
+  allowManual = false,
+  onManualChange,
 }: Props) {
   const [predictions, setPredictions] = useState<Prediction[]>([]);
   const [open,        setOpen]        = useState(false);
@@ -33,13 +56,35 @@ export default function AddressAutocomplete({
   // suggestion list can offer such an address because Google can only be
   // restricted to the area's bounding box — see `/api/places/details`.
   const [outside,     setOutside]     = useState(false);
+  // Set when the lookup itself fails (Google refusing, key missing) — as
+  // opposed to answering with no matches. Sticky for the page view: once
+  // the customer is typing by hand, a suggestion list reappearing under them
+  // mid-word would only confuse.
+  const [unavailable, setUnavailable] = useState(false);
+  const [manualZip,   setManualZip]   = useState("");
+  const manual = unavailable && allowManual;
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipRef     = useRef(false);
   const wrapRef     = useRef<HTMLDivElement>(null);
 
+  useEffect(() => { onManualChange?.(manual); }, [manual]);
+
+  // Hand-typed mode: the address counts as given once there is a street with
+  // a number and a five-digit postcode. Nothing can be checked beyond that —
+  // the order carries a flag so the office does it instead.
+  useEffect(() => {
+    if (!manual) return;
+    const zip = formatPostcode(manualZip);
+    const ok = value.trim().length >= 3 && /\d/.test(value) && zip !== null;
+    if (ok) onSelect(value, zip);
+    setConfirmed(ok);
+    onConfirmChange?.(ok);
+  }, [manual, value, manualZip]);
+
   // Debounced autocomplete fetch
   useEffect(() => {
     if (skipRef.current) { skipRef.current = false; return; }
+    if (manual) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
     if (!value.trim() || value.length < 3) {
@@ -53,7 +98,15 @@ export default function AddressAutocomplete({
       setLoading(true);
       try {
         const res = await fetch(`/api/places/autocomplete?input=${encodeURIComponent(value)}`);
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        // An error status means the lookup is broken, not that the street does
+        // not exist. The route answers 502/500 for that and 200 for "no matches".
+        if (!res.ok || data.error) {
+          setPredictions([]);
+          setOpen(false);
+          setUnavailable(true);
+          return;
+        }
         const preds: Prediction[] = data.predictions ?? [];
         setPredictions(preds);
         setOpen(preds.length > 0);
@@ -117,7 +170,8 @@ export default function AddressAutocomplete({
   }
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
-    if (confirmed) {
+    // In hand-typed mode the effect above decides, from street + postcode.
+    if (confirmed && !manual) {
       setConfirmed(false);
       onConfirmChange?.(false);
     }
@@ -130,10 +184,13 @@ export default function AddressAutocomplete({
       <div style={{ position: "relative" }}>
         <input
           className="input"
-          placeholder="t.ex. Storgatan 12"
+          placeholder={manual ? "Gatuadress och nummer, t.ex. Storgatan 12" : "t.ex. Storgatan 12"}
           value={value}
           onChange={handleChange}
-          autoComplete="off"
+          // The browser's own address autofill is welcome once there is no
+          // suggestion list for it to fight with.
+          autoComplete={manual ? "address-line1" : "off"}
+          aria-label={manual ? "Gatuadress" : undefined}
           style={{
             paddingRight: 38,
             ...(confirmed && { boxShadow: "0 0 0 1.5px var(--forest-mid)" }),
@@ -159,6 +216,25 @@ export default function AddressAutocomplete({
           ) : null}
         </div>
       </div>
+
+      {manual && (
+        <div style={{ marginTop: 8 }}>
+          <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "0 2px 8px", lineHeight: 1.5 }}>
+            Adressförslagen fungerar inte just nu. Skriv gatuadress med nummer
+            och ditt postnummer, så kontrollerar vi adressen innan upphämtning.
+          </p>
+          <input
+            className="input"
+            placeholder="Postnummer, t.ex. 123 45"
+            value={manualZip}
+            onChange={e => setManualZip(e.target.value.replace(/[^\d ]/g, "").slice(0, 6))}
+            inputMode="numeric"
+            autoComplete="postal-code"
+            aria-label="Postnummer"
+            maxLength={6}
+          />
+        </div>
+      )}
 
       {outside && (
         <p style={{ fontSize: 12, color: "#dc2626", margin: "6px 2px 0", lineHeight: 1.5 }}>

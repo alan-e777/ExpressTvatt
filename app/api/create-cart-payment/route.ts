@@ -21,6 +21,9 @@ import { normalizeMinQty } from '@/lib/minOrderQty';
 import { isDateBlocked, normalizeAvailability } from '@/lib/availability';
 import { consentFields } from '@/lib/newsletter';
 
+/** Admin tag on an order whose address was typed by hand, not looked up. */
+const ADDRESS_CHECK_TAG = 'KOLLA ADRESS';
+
 type CartItem = {
   id:    string;
   name:  string;
@@ -61,6 +64,7 @@ export async function POST(request: NextRequest) {
     rutAvdrag,
     personnummer,
     newsletter,
+    addressManual,
   }: {
     items: CartItem[];
     customerId?: string;
@@ -80,6 +84,13 @@ export async function POST(request: NextRequest) {
     personnummer?: string;
     /** Guest checkout's marketing-consent tick. Ignored for signed-in buyers. */
     newsletter?: boolean;
+    /**
+     * The customer typed the address by hand because the Google lookup failed
+     * (see `allowManual` in AddressAutocomplete). Such an address has not been
+     * checked against the service area, so the order is tagged for the office
+     * to check before driving out. Web only; the app never sends it.
+     */
+    addressManual?: boolean;
   } = body;
 
   // ── RUT-Avdrag ───────────────────────────────────────────────────────────────
@@ -544,7 +555,12 @@ export async function POST(request: NextRequest) {
     rutPersonnummer:     rutPersonnummer,
     rutDiscountPercent:  rutAvdrag ? RUT_DISCOUNT_PERCENT : 0,
     rutRefundOre:        rutDiscountOre,
-    tags:                [...(rutAvdrag ? ['RUT'] : []), ...(isTestOrder ? ['TEST'] : [])],
+    tags:                [
+      ...(rutAvdrag ? ['RUT'] : []),
+      ...(isTestOrder ? ['TEST'] : []),
+      ...(addressManual === true ? [ADDRESS_CHECK_TAG] : []),
+    ],
+    ...(addressManual === true ? { addressManual: true } : {}),
     platform:        platform === 'mobile' ? 'mobile' : 'web',
     createdAt:       new Date(),
     // Marketing consent for a guest. A signed-in buyer's answer lives on their

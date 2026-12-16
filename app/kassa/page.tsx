@@ -170,6 +170,9 @@ function CheckoutForm() {
   const [address,          setAddress]          = useState('');
   const [postalCode,       setPostalCode]       = useState('');
   const [addressConfirmed, setAddressConfirmed] = useState(false);
+  // The address field fell back to hand-typed street + postcode because the
+  // Google lookup failed. See `allowManual` in AddressAutocomplete.
+  const [addressManual,    setAddressManual]    = useState(false);
   const [pickupDate,       setPickupDate]       = useState('');
   const [pickupTime,       setPickupTime]       = useState('');
   const [deliveryDate,     setDeliveryDate]     = useState('');
@@ -352,6 +355,9 @@ function CheckoutForm() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    // A saved address never counts as typed by hand, even if the field had
+    // switched modes before the customer picked one.
+    const typedAddress = addressManual && !savedPick;
     if (!name.trim()) {
       setFormError('Namn krävs.');
       return;
@@ -365,7 +371,9 @@ function CheckoutForm() {
       return;
     }
     if (!addressConfirmed || !address.trim()) {
-      setFormError('Välj en adress från förslagslistan.');
+      setFormError(typedAddress
+        ? 'Skriv gatuadress med nummer och ett postnummer med fem siffror.'
+        : 'Välj en adress från förslagslistan.');
       return;
     }
     if (!pickupDate || !pickupTime) {
@@ -397,7 +405,7 @@ function CheckoutForm() {
           'Content-Type': 'application/json',
           ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
-        body:    JSON.stringify({ customerId: userId, name: name.trim(), email: email.trim(), phone: phone.trim(), address, postalCode, date: pickupDate, time: pickupTime, deliveryDate, deliveryTime, notes: notes.trim(), items, rutAvdrag, personnummer: rutAvdrag ? personnummer : '', newsletter }),
+        body:    JSON.stringify({ customerId: userId, name: name.trim(), email: email.trim(), phone: phone.trim(), address, postalCode, date: pickupDate, time: pickupTime, deliveryDate, deliveryTime, notes: notes.trim(), items, rutAvdrag, personnummer: rutAvdrag ? personnummer : '', newsletter, addressManual: typedAddress }),
       });
       if (!res.ok) throw new Error((await res.json()).error ?? 'Fel vid betalning.');
       const data = await res.json();
@@ -411,7 +419,10 @@ function CheckoutForm() {
         setClientSecret(data.clientSecret);
         setStep('payment');
       }
-      if (userId) {
+      // A hand-typed address is not saved to the profile: it has not been
+      // checked against the service area, and a saved address skips the
+      // lookup — and with it the flag — on every later checkout.
+      if (userId && !typedAddress) {
         setDoc(doc(db, 'customers', userId), {
           addresses: arrayUnion({ address, postalCode, deliveryNote: savedPick?.deliveryNote ?? '' }),
         }, { merge: true }).catch(() => {});
@@ -683,6 +694,8 @@ function CheckoutForm() {
             onChange={setAddress}
             onSelect={(addr, zip) => { setAddress(addr); setPostalCode(zip); }}
             onConfirmChange={setAddressConfirmed}
+            allowManual
+            onManualChange={setAddressManual}
           />
         )}
       </div>
