@@ -15,6 +15,7 @@ import {
 } from "@/lib/mattvatt";
 import GdprSettingsPanel from "./GdprSettingsPanel";
 import NotificationStatusPanel from "./NotificationStatusPanel";
+import ServiceHealthPanel from "./ServiceHealthPanel";
 import TimeSlotsPanel from "./TimeSlotsPanel";
 
 type Prediction = { description: string; placeId: string };
@@ -24,7 +25,8 @@ type Prediction = { description: string; placeId: string };
 // the ones that do not match, so the page stays navigable as settings pile up.
 
 const SECTION_TERMS = {
-  driver:    "chaufför chaufförens platser startplats slutplats adress adresser rutt ruttplanering start slut",
+  status:    "systemstatus status test testa kontroll api tjänster fungerar nere fel google maps stripe firebase resend 46elks expo betalning",
+  driver:   "chaufför chaufförens platser startplats slutplats adress adresser rutt ruttplanering start slut",
   area:      "tjänsteområde område yta form polygon punkter hörn rita redigera karta google maps adresser räckvidd radie km cirkel centrum",
   delivery:  "leverans leveransavgift frakt gratis fri tröskel gränsvärde hemleverans upphämtning avgift kr",
   timeslots: "tider tid tidsfönster tidsfonster tidsintervall klockslag schema öppettider oppettider upphämtning upphamtning avlämning avlamning hämtning leveranstid bokningstid timmar fönster",
@@ -578,6 +580,11 @@ export default function SettingsClient({ mapsKey }: { mapsKey: string }) {
 
         {/* ── Left: start/stop + service area controls ─────────────────────── */}
         <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+
+          {/* Is every external service answering? */}
+          <Filterable query={query} section="status">
+            <ServiceHealthPanel />
+          </Filterable>
 
           {/* Start/stop */}
           <Filterable query={query} section="driver">
